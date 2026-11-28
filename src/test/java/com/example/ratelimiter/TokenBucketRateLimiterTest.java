@@ -20,12 +20,10 @@ public class TokenBucketRateLimiterTest {
         assertTrue(limiter.allowRequest("client-1", 1000));
         assertTrue(limiter.allowRequest("client-1", 2000));
         assertTrue(limiter.allowRequest("client-1", 3000));
-        assertEquals(0, limiter.getCLientAvailableTokens("client-1"));
         assertTrue(limiter.allowRequest("client-1", 4000));
         assertFalse(limiter.allowRequest("client-1", 5000));
 
         assertTrue(limiter.allowRequest("client-1", 50000));
-        assertEquals(2, limiter.getCLientAvailableTokens("client-1"));
     }
 
     @Test

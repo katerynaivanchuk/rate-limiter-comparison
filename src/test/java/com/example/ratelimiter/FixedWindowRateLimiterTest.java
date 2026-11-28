@@ -20,7 +20,6 @@ public class FixedWindowRateLimiterTest {
         assertTrue(limiter.allowRequest("client-1", 7000));
         assertTrue(limiter.allowRequest("client-1", 9000));
         assertFalse(limiter.allowRequest("client-1", 9500));
-        assertEquals(3, limiter.getClientRequestCounter("client-1"));
         assertTrue(limiter.allowRequest("client-2", 7000));
         assertTrue(limiter.allowRequest("client-3", 22000));
     }
@@ -28,11 +27,8 @@ public class FixedWindowRateLimiterTest {
     @Test
     public void testFixedWindowRateLimiterOnEdge() {
         assertTrue(limiter.allowRequest("client-1", 9000));
-        assertEquals(1, limiter.getClientRequestCounter("client-1"));
         assertTrue(limiter.allowRequest("client-1", 9500));
-        assertEquals(2, limiter.getClientRequestCounter("client-1"));
         assertTrue(limiter.allowRequest("client-1", 10000));
-        assertEquals(1, limiter.getClientRequestCounter("client-1"));
     }
 
     @Test

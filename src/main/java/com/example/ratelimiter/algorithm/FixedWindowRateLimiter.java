@@ -1,30 +1,47 @@
 package com.example.ratelimiter.algorithm;
 
-import java.util.HashMap;
-import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.locks.ReentrantLock;
 
 public class FixedWindowRateLimiter implements RateLimiter {
 
-    private int requestLimit;
-    private long mlsLimit;
-    private Map<String, WindowCounter> clientWindows = new HashMap<>();
+    private final int requestLimit;
+    private final long mlsLimit;
+    private final ConcurrentHashMap<String, WindowCounter> clientWindows = new ConcurrentHashMap<>();
 
-    private static class WindowCounter {
+
+    private  class WindowCounter {
         private long startWindow;
         private int requestCounter;
+        private final ReentrantLock lock = new ReentrantLock();
 
         public WindowCounter(long startWindow) {
             this.startWindow = startWindow;
             this.requestCounter = 1;
         }
 
-        public long getStartWindow() {
-            return startWindow;
+        boolean check(long moment) {
+            lock.lock();
+            try {
+                if((startWindow / mlsLimit) == (moment / mlsLimit)) {
+                    if(requestCounter < requestLimit) {
+                        requestCounter++;
+                        return true;
+                    }
+                    else {
+                        return false;
+                    }
+                }
+                else {
+                    startWindow = moment;
+                    requestCounter = 1;
+                    return true;
+                }
+            } finally {
+                lock.unlock();
+            }
         }
-        public int getRequestCounter() {
-            return requestCounter;
-        }
-
     }
 
     public FixedWindowRateLimiter(int requestLimit, long mlsLimit) {
@@ -33,56 +50,20 @@ public class FixedWindowRateLimiter implements RateLimiter {
     }
 
     @Override
-    public boolean allowRequest(String client, long moment) {
-        if(clientWindows.containsKey(client)) {
-            WindowCounter counter = clientWindows.get(client);
-            if((counter.startWindow / mlsLimit) == (moment / mlsLimit)) {
-                if(counter.requestCounter < requestLimit) {
-                    counter.requestCounter++;
-                    return true;
-                }
-                else {
-                    return false;
-                }
-            }
-            else {
-                counter.startWindow = moment;
-                counter.requestCounter = 1;
-                return true;
-            }
+    public boolean allowRequest(String clientId, long moment) {
+
+        AtomicBoolean result = new AtomicBoolean(false);
+
+        WindowCounter counter = clientWindows.computeIfAbsent(clientId, key -> {
+            result.set(true);
+            return new WindowCounter(moment);
+        });
+
+        if(result.get()) {
+            return true;
         }
 
-        WindowCounter counter = new WindowCounter(moment);
-        clientWindows.put(client, counter);
-        return true;
+        return counter.check(moment);
     }
 
-    public int getRequestLimit() {
-        return requestLimit;
-    }
-
-    public void setRequestLimit(int requestLimit) {
-        this.requestLimit = requestLimit;
-    }
-
-    public long getMlsLimit() {
-        return mlsLimit;
-    }
-
-    public void setMlsLimit(long mlsLimit) {
-        this.mlsLimit = mlsLimit;
-    }
-
-    public Map<String, WindowCounter> getClientWindows() {
-        return clientWindows;
-    }
-
-    public void setClientWindows(Map<String, WindowCounter> clientWindows) {
-        this.clientWindows = clientWindows;
-    }
-
-    public int getClientRequestCounter(String client) {
-        WindowCounter counter = clientWindows.get(client);
-        return counter.requestCounter;
-    }
 }

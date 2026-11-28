@@ -20,17 +20,13 @@ public class SlidingWindowRateLimiterTest {
     @Test
     public void testSlidingWindowRateLimiter() {
         assertTrue(limiter.allowRequest("client-1", 1000));
-        assertEquals(1000L, limiter.getClientWindows().get("client-1").getFirst());
         assertTrue(limiter.allowRequest("client-1", 2000));
         assertTrue(limiter.allowRequest("client-1", 3000));
 
         assertFalse(limiter.allowRequest("client-1", 4000));
         assertFalse(limiter.allowRequest("client-1", 5000));
 
-        assertEquals(3, limiter.getClientWindows().get("client-1").size());
-
         assertTrue(limiter.allowRequest("client-1", 12000));
-        assertEquals(List.of(2000L, 3000L, 12000L), limiter.getClientWindows().get("client-1"));
         assertTrue(limiter.allowRequest("client-2", 12000));
     }
 

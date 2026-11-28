@@ -1,23 +1,48 @@
 package com.example.ratelimiter.algorithm;
 
-import java.util.HashMap;
 import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.locks.ReentrantLock;
 
 public class TokenBucketRateLimiter implements RateLimiter {
-    private int requestLimit;
-    private long mlsLimit;
-    private Map<String, BucketState> clientWindows = new HashMap<>();
+    private final int requestLimit;
+    private final long mlsLimit;
+    private final ConcurrentHashMap<String, BucketState> clientWindows = new ConcurrentHashMap<>();
 
-    private static class BucketState{
-        private int tokenAmount = 3;
+    private class BucketState{
+        private int tokenAmount;
         private long lastMoment;
+        private final ReentrantLock lock = new ReentrantLock();
 
         public BucketState(long lastMoment) {
             this.lastMoment = lastMoment;
+            this.tokenAmount = 2;
         }
 
-        public int getTokenAmount() {
-            return tokenAmount;
+        boolean check(long moment) {
+            lock.lock();
+            try{
+                int newTokens = (int) ((moment -lastMoment) / mlsLimit);
+                tokenAmount += Math.min(newTokens, 3);
+                if(tokenAmount > requestLimit) {
+                    tokenAmount = requestLimit;
+                    lastMoment = moment;
+                } else {
+                    lastMoment = lastMoment + newTokens * mlsLimit;
+                }
+
+                if(tokenAmount > 0)
+                {
+                    tokenAmount -= 1;
+                    return true;
+                } else {
+                    return false;
+                }
+            } finally {
+                lock.unlock();
+            }
+
         }
     }
 
@@ -28,60 +53,20 @@ public class TokenBucketRateLimiter implements RateLimiter {
 
     @Override
     public boolean allowRequest(String clientId, long moment) {
-        if (clientWindows.containsKey(clientId)) {
-            BucketState bucketState = clientWindows.get(clientId);
+        AtomicBoolean result = new AtomicBoolean(false);
 
-            int newTokens = (int) ((moment - bucketState.lastMoment) / mlsLimit);
-            bucketState.tokenAmount += Math.min(newTokens, 3);
-            if(bucketState.tokenAmount > requestLimit) {
-                bucketState.tokenAmount = requestLimit;
-                bucketState.lastMoment = moment;
-            } else {
-                bucketState.lastMoment = bucketState.lastMoment + newTokens * mlsLimit;
-            }
+        BucketState state = clientWindows.computeIfAbsent(clientId, key -> {
+            result.set(true);
+            return new BucketState(moment);
+        });
 
-
-            if(bucketState.tokenAmount > 0)
-            {
-                bucketState.tokenAmount -= 1;
-                return true;
-            } else {
-                return false;
-            }
+        if(result.get()) {
+            return true;
         }
-        BucketState bucketState = new BucketState(moment);
-        bucketState.tokenAmount -= 1;
-        bucketState.lastMoment = moment;
-        clientWindows.put(clientId, bucketState);
-        return true;
+
+        return state.check(moment);
+
     }
 
-    public int getRequestLimit() {
-        return requestLimit;
-    }
 
-    public void setRequestLimit(int requestLimit) {
-        this.requestLimit = requestLimit;
-    }
-
-    public long getMlsLimit() {
-        return mlsLimit;
-    }
-
-    public void setMlsLimit(long mlsLimit) {
-        this.mlsLimit = mlsLimit;
-    }
-
-    public Map<String, BucketState> getClientWindows() {
-        return clientWindows;
-    }
-
-    public void setClientWindows(Map<String, BucketState> clientWindows) {
-        this.clientWindows = clientWindows;
-    }
-
-    public int getCLientAvailableTokens(String clientId) {
-        BucketState bucketState = clientWindows.get(clientId);
-        return bucketState.tokenAmount;
-    }
 }

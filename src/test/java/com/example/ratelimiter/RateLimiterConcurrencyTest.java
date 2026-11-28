@@ -21,17 +21,15 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 public class RateLimiterConcurrencyTest {
 
-    RateLimiter limiter;
-
-
     static Stream<Arguments> getLimiters() {
         return Stream.of(
+                Arguments.of("token-bucket",
+                        (Supplier<RateLimiter>) () -> new TokenBucketRateLimiter(3, 3000)),
                 Arguments.of("fixed-window",
                         (Supplier<RateLimiter>) () -> new FixedWindowRateLimiter(3, 10000)),
                 Arguments.of("sliding-window",
-                        (Supplier<RateLimiter>) () -> new SlidingWindowRateLimiter(3, 10000)),
-                Arguments.of("token-bucket",
-                        (Supplier<RateLimiter>) () -> new TokenBucketRateLimiter(3, 3000))
+                        (Supplier<RateLimiter>) () -> new SlidingWindowRateLimiter(3, 10000))
+
         );
     }
 
