@@ -10,7 +10,7 @@ public class TokenBucketRateLimiter implements RateLimiter {
 
     public TokenBucketRateLimiter(int requestLimit,  long millisPerToken) {
         if(requestLimit <= 0) throw new IllegalArgumentException("Request limit must be > 0");
-        if(millisPerToken <= 0) throw new IllegalArgumentException("Milliseconds limit must be > 0");
+        if(millisPerToken <= 0) throw new IllegalArgumentException("Milliseconds per token must be > 0");
         this.requestLimit = requestLimit;
         this.millisPerToken = millisPerToken;
     }

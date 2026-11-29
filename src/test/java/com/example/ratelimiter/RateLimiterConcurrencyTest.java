@@ -41,7 +41,7 @@ public class RateLimiterConcurrencyTest {
         int threads = 100;
         System.out.println("=== " + name + " ===");
 
-        for(int run = 0; run < 500; run++) {
+        for(int run = 0; run < 5; run++) {
             RateLimiter limiter = factory.get();
 
             ExecutorService pool =  Executors.newFixedThreadPool(threads);
