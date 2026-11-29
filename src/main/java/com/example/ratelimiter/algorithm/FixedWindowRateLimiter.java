@@ -1,7 +1,6 @@
 package com.example.ratelimiter.algorithm;
 
 import java.util.concurrent.ConcurrentHashMap;
-import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.locks.ReentrantLock;
 
 public class FixedWindowRateLimiter implements RateLimiter {
@@ -10,21 +9,30 @@ public class FixedWindowRateLimiter implements RateLimiter {
     private final long mlsLimit;
     private final ConcurrentHashMap<String, WindowCounter> clientWindows = new ConcurrentHashMap<>();
 
+    public FixedWindowRateLimiter(int requestLimit, long mlsLimit) {
+        if(requestLimit <= 0) throw new IllegalArgumentException("Request limit must be > 0");
+        if(mlsLimit <= 0) throw new IllegalArgumentException("Milliseconds limit must be > 0");
+        this.requestLimit = requestLimit;
+        this.mlsLimit = mlsLimit;
+    }
 
-    private  class WindowCounter {
-        private long startWindow;
-        private int requestCounter;
+    private static class WindowCounter {
+        private long windowNumber;
+        private int requestCounter = 0;
+        private final int requestLimit;
+        private final long mlsLimit;
         private final ReentrantLock lock = new ReentrantLock();
 
-        public WindowCounter(long startWindow) {
-            this.startWindow = startWindow;
-            this.requestCounter = 1;
+        public WindowCounter(long requestWindow, int requestLimit, long mlsLimit) {
+            this.windowNumber = requestWindow / mlsLimit;
+            this.requestLimit = requestLimit;
+            this.mlsLimit = mlsLimit;
         }
 
         boolean check(long moment) {
             lock.lock();
             try {
-                if((startWindow / mlsLimit) == (moment / mlsLimit)) {
+                if(windowNumber == (moment / mlsLimit)) {
                     if(requestCounter < requestLimit) {
                         requestCounter++;
                         return true;
@@ -34,7 +42,7 @@ public class FixedWindowRateLimiter implements RateLimiter {
                     }
                 }
                 else {
-                    startWindow = moment;
+                    windowNumber = moment / mlsLimit;
                     requestCounter = 1;
                     return true;
                 }
@@ -44,26 +52,12 @@ public class FixedWindowRateLimiter implements RateLimiter {
         }
     }
 
-    public FixedWindowRateLimiter(int requestLimit, long mlsLimit) {
-        this.requestLimit = requestLimit;
-        this.mlsLimit = mlsLimit;
-    }
-
     @Override
     public boolean allowRequest(String clientId, long moment) {
 
-        AtomicBoolean result = new AtomicBoolean(false);
-
-        WindowCounter counter = clientWindows.computeIfAbsent(clientId, key -> {
-            result.set(true);
-            return new WindowCounter(moment);
-        });
-
-        if(result.get()) {
-            return true;
-        }
+        WindowCounter counter = clientWindows.computeIfAbsent
+                (clientId, key -> new WindowCounter(moment,  requestLimit, mlsLimit));
 
         return counter.check(moment);
     }
-
 }

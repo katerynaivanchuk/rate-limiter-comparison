@@ -41,7 +41,7 @@ public class RateLimiterConcurrencyTest {
         int threads = 100;
         System.out.println("=== " + name + " ===");
 
-        for(int run = 0; run < 20; run++) {
+        for(int run = 0; run < 500; run++) {
             RateLimiter limiter = factory.get();
 
             ExecutorService pool =  Executors.newFixedThreadPool(threads);
@@ -77,10 +77,7 @@ public class RateLimiterConcurrencyTest {
 
         }
 
-
-
-
         System.out.println(name + ": " + results);
-        assertTrue(results.stream().allMatch(value -> value <= 3), name + ": " + results );
+        assertTrue(results.stream().allMatch(value -> value == 3), name + ": " + results );
     }
 }

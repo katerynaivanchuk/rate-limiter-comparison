@@ -1,35 +1,44 @@
 package com.example.ratelimiter.algorithm;
 
-import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
-import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.locks.ReentrantLock;
 
 public class TokenBucketRateLimiter implements RateLimiter {
     private final int requestLimit;
-    private final long mlsLimit;
-    private final ConcurrentHashMap<String, BucketState> clientWindows = new ConcurrentHashMap<>();
+    private final long millisPerToken;
+    private final ConcurrentHashMap<String, BucketState> clientBuckets = new ConcurrentHashMap<>();
 
-    private class BucketState{
+    public TokenBucketRateLimiter(int requestLimit,  long millisPerToken) {
+        if(requestLimit <= 0) throw new IllegalArgumentException("Request limit must be > 0");
+        if(millisPerToken <= 0) throw new IllegalArgumentException("Milliseconds limit must be > 0");
+        this.requestLimit = requestLimit;
+        this.millisPerToken = millisPerToken;
+    }
+
+    private static class BucketState{
         private int tokenAmount;
         private long lastMoment;
+        private final int requestLimit;
+        private final long millisPerToken;
         private final ReentrantLock lock = new ReentrantLock();
 
-        public BucketState(long lastMoment) {
+        public BucketState(long lastMoment,  int requestLimit, long millisPerToken) {
             this.lastMoment = lastMoment;
-            this.tokenAmount = 2;
+            this.requestLimit = requestLimit;
+            this.millisPerToken = millisPerToken;
+            this.tokenAmount = requestLimit;
         }
 
         boolean check(long moment) {
             lock.lock();
             try{
-                int newTokens = (int) ((moment -lastMoment) / mlsLimit);
-                tokenAmount += Math.min(newTokens, 3);
-                if(tokenAmount > requestLimit) {
-                    tokenAmount = requestLimit;
-                    lastMoment = moment;
+                long refilled = Math.max((moment - lastMoment) / millisPerToken, 0L);
+                int newTokens = (int) Math.min(refilled, requestLimit);
+                tokenAmount = Math.min(tokenAmount + newTokens, requestLimit);
+                if(tokenAmount >= requestLimit) {
+                    lastMoment = Math.max(lastMoment, moment);
                 } else {
-                    lastMoment = lastMoment + newTokens * mlsLimit;
+                    lastMoment = lastMoment + newTokens * millisPerToken;
                 }
 
                 if(tokenAmount > 0)
@@ -46,27 +55,12 @@ public class TokenBucketRateLimiter implements RateLimiter {
         }
     }
 
-    public TokenBucketRateLimiter(int requestLimit,  long mlsLimit) {
-        this.requestLimit = requestLimit;
-        this.mlsLimit = mlsLimit;
-    }
-
     @Override
     public boolean allowRequest(String clientId, long moment) {
-        AtomicBoolean result = new AtomicBoolean(false);
 
-        BucketState state = clientWindows.computeIfAbsent(clientId, key -> {
-            result.set(true);
-            return new BucketState(moment);
-        });
-
-        if(result.get()) {
-            return true;
-        }
+        BucketState state = clientBuckets.computeIfAbsent
+                (clientId, key -> new BucketState(moment, requestLimit, millisPerToken));
 
         return state.check(moment);
-
     }
-
-
 }

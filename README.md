@@ -18,8 +18,8 @@ All three implement `RateLimiter.allowRequest(String client, long momentMillis)`
 
 - **Fixed window:** windows are a fixed grid (0-10 s, 10-20 s, ...). A request exactly at the window end belongs to the next window.
 - **Sliding window:** a request made exactly one window length ago still counts. Rejected requests are not recorded.
-- **Token bucket:** a new client starts with a full bucket. The refill reference moment advances to the time of the last added token (not to the time of the request), so partial refill time is not lost. When the bucket is full, the reference moment is set to the request time.
-
+- **Token bucket:** a new client starts with a full bucket. The refill reference moment advances to the time of the last added token (not to the time of the request), so partial refill time is not lost. When the bucket is full, the reference moment is set to the request time (but never moved backwards).
+- **Token bucket, other edge cases found while testing:** the number of refilled tokens is computed in `long` and capped at the capacity before it is cast to `int` (a long pause with a small refill interval would overflow `int`), and it is never negative, so a request carrying an older moment cannot remove tokens.
 ## Architecture
 
 ```
@@ -32,7 +32,6 @@ Request -> RateLimitFilter -> RateLimiter (one of three algorithms)
 - `algorithm` - the three algorithms and the interface (no Spring dependencies)
 - `web` - controller and filter
 - `config` - bean that wires the chosen algorithm
-
 ## Comparison
 
 Limit: 3 requests per 10 s (token bucket: capacity 3, one token per 3 s). Requests at seconds 8, 9, 9.5, 10.5, 11, 12:
@@ -76,7 +75,6 @@ fixed-window-limiter:   1000 ✅ 100000 ✅ 100000 ✅ 100000 ✅ 100000 ❌
 
 TODO: memory comparison, measured numbers, conclusions about when each algorithm fits.
 
-
 ## Thread safety
 
 Test: 100 threads call `allowRequest` for the same client at the same moment (limit 3), repeated 20 times with a fresh limiter each time. Each number below is how many requests were allowed in one repetition. The correct result is never more than 3.
@@ -93,10 +91,9 @@ token-bucket:   [3, 4, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3]
 
 All three break the limit, but only in some repetitions: fixed window allowed 4 requests once, sliding window allowed 10 once, token bucket allowed 4 once (1 of 20 repetitions each). The rest looked correct. This is typical for a race condition: it depends on thread timing, so one green run proves nothing.
 
-
 ### Before the fix, with `Thread.sleep(1)` between the check and the update
 
-Code under test: the same, plus a temporary `Thread.sleep(1)` inside `FixedWindowRateLimiter.allowRequest` to widen the race window, so the bug shows up every time. Every thread passes the check before any of them updates the state.
+Code under test: the same, plus a temporary `Thread.sleep(1)` inside `FixedWindowRateLimiter.allow` to widen the race window, so the bug shows up every time. Every thread passes the check before any of them updates the state.
 
 ```
 fixed-window: [100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100]
@@ -106,7 +103,29 @@ The delay was used only on the fixed window, to illustrate how a wider race wind
 
 ### After the fix
 
-TODO: describe the fix and show the same runs (without delay, and with `Thread.sleep(1)`). Expected: exactly 3 in every repetition.
+**What changed**
+
+- `HashMap` was replaced with `ConcurrentHashMap`, and the per-client state is created with `computeIfAbsent`, so concurrent first requests of a new client share one state object.
+- Each client's mutable state (window counter, list of timestamps, token count) lives in a small class together with its own `ReentrantLock`. The whole read-check-update sequence runs under that lock, and the lock is released in a `finally` block.
+- The check-and-update logic lives inside the state class (for the sliding window, a single `check(moment)` method removes old timestamps, counts, and adds the new one), and the list never leaves that class. The limiter itself only gets or creates the state and delegates to it.
+- The state is only touched while holding its lock, so plain fields and an `ArrayList` are enough (no atomic types, no `synchronizedList`).
+- A new client starts with an empty state, so its first request goes through the same `check` as every other request (no special case).
+- Constructors validate their arguments: the limit and the window length must be greater than 0, otherwise an `IllegalArgumentException` is thrown.
+  **Why a lock per client**
+
+A single lock around the whole limiter would also be correct, but requests from different clients would wait for each other. With one lock per client, only requests of the same client are serialised, and that is exactly the part that has to be atomic.
+
+**Results**
+
+Same test as before (100 threads, same client, same moment, limit 3), now asserting that **exactly** 3 requests are allowed in every repetition (`allMatch(value -> value == 3)`). Repetitions per algorithm: 500.
+
+```
+token-bucket:   [3, 3, 3, 3, 3, 3, 3, 3, 3, 3, ... ]  (3 in every repetition)
+fixed-window:   [3, 3, 3, 3, 3, 3, 3, 3, 3, 3, ... ]  (3 in every repetition)
+sliding-window: [3, 3, 3, 3, 3, 3, 3, 3, 3, 3, ... ]  (3 in every repetition)
+```
+
+All three algorithms allow exactly 3 requests in every repetition: the limit is no longer exceeded (the bug before the fix), and it is not undershot either, which would mean the lock makes the limiter too strict. The concurrency test takes about 5 seconds and all 14 tests of the project pass.
 
 ## Running
 
@@ -115,3 +134,4 @@ TODO
 ## Results and conclusions
 
 TODO
+ 
