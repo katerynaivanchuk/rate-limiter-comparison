@@ -158,7 +158,16 @@ Manual check: send several requests in a row and watch the status codes (200, th
 ```
 for i in {1..7}; do curl -s -o /dev/null -w "%{http_code} " http://localhost:8080/hello; done; echo
 ```
+## Tests
 
+```
+./mvnw test
+```
+
+- **Unit tests of the algorithms** (`FixedWindowRateLimiterTest`, `SlidingWindowRateLimiterTest`, `TokenBucketRateLimiterTest`): fully deterministic, because the time is passed to `allow` as a parameter. Each scenario (window boundaries, partial token refill, long pauses) is exact.
+- **Concurrency test** (`RateLimiterConcurrencyTest`): 100 threads call `allow` for the same client at the same moment, repeated many times for each of the three algorithms. It asserts that exactly `limit` requests are allowed every time. Race conditions are non-deterministic, so a single run proves nothing; the test fails reliably on the unsynchronised version.
+- **Integration tests** (`FixedWindowIntegrationTest`, `SlidingWindowIntegrationTest`, `TokenBucketIntegrationTest`): Spring Boot with `MockMvc`. The scenarios live in one abstract base class and each subclass only sets the algorithm via properties. They check that the third request gets `429` with an empty body, that an allowed request reaches the controller, that different clients (different IP addresses) do not affect each other, and that the configured algorithm is the one that gets created. The window and the refill interval are set to 5 minutes, so a window boundary cannot fall in the middle of a test, and every test uses its own client address, so the tests do not depend on their order.
+- **Configuration tests** (`RateLimiterConfigTest`, `DefaultConfigTest`): an unknown algorithm and invalid parameters are rejected, and the default values from `application.properties` are what the README says.
 
 ## Results and conclusions
 
