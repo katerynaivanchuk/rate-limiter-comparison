@@ -127,9 +127,38 @@ sliding-window: [3, 3, 3, 3, 3, 3, 3, 3, 3, 3, ... ]  (3 in every repetition)
 
 All three algorithms allow exactly 3 requests in every repetition: the limit is no longer exceeded (the bug before the fix), and it is not undershot either, which would mean the lock makes the limiter too strict. The concurrency test takes about 5 seconds and all 14 tests of the project pass.
 
+## Configuration
+
+The algorithm and its parameters are set in `src/main/resources/application.properties`. They are read at startup, so restart the application after changing them.
+
+| Key | Used by | Meaning | Default |
+|---|---|---|---|
+| `ratelimiter.algorithm` | all | `fixed-window`, `sliding-window` or `token-bucket` (an unknown value is rejected at startup) | `fixed-window` |
+| `ratelimiter.request-limit` | all | maximum number of requests (for the token bucket: the bucket capacity) | `3` |
+| `ratelimiter.window-millis` | fixed window, sliding window | window length in milliseconds | `10000` |
+| `ratelimiter.millis-per-token` | token bucket | milliseconds between two new tokens | `3000` |
+
+Any value can also be overridden on the command line without editing the file.
+
 ## Running
 
-TODO
+```
+./mvnw spring-boot:run          # start the application on http://localhost:8080
+./mvnw test                     # run the tests
+```
+
+Example with another algorithm and different parameters:
+
+```
+./mvnw spring-boot:run -Dspring-boot.run.arguments="--ratelimiter.algorithm=token-bucket --ratelimiter.request-limit=5 --ratelimiter.millis-per-token=3000"
+```
+
+Manual check: send several requests in a row and watch the status codes (200, then 429 once the limit is used up).
+
+```
+for i in {1..7}; do curl -s -o /dev/null -w "%{http_code} " http://localhost:8080/hello; done; echo
+```
+
 
 ## Results and conclusions
 
