@@ -56,6 +56,15 @@ public class TokenBucketRateLimiterTest {
         assertTrue(limiter.allowRequest("client-1", 18000));
         assertTrue(limiter.allowRequest("client-1", 19000));
         assertFalse(limiter.allowRequest("client-1", 20000));
+    }
 
+    @Test
+    public void testFixedWindowWithRetryAfterMillis() {
+        assertTrue(limiter.allowRequest("client-1", 1000));
+        assertTrue(limiter.allowRequest("client-1", 2000));
+        assertTrue(limiter.allowRequest("client-1", 3000));
+        assertTrue(limiter.allowRequest("client-1", 4000));
+        assertFalse(limiter.allowRequest("client-1", 5000));
+        assertEquals(2000, limiter.checkRequest("client-1", 5000).retryAfterMillis());
     }
 }

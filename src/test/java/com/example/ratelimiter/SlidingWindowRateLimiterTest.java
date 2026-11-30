@@ -5,8 +5,6 @@ import com.example.ratelimiter.algorithm.SlidingWindowRateLimiter;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
-import java.util.List;
-
 import static org.junit.jupiter.api.Assertions.*;
 
 public class SlidingWindowRateLimiterTest {
@@ -48,5 +46,14 @@ public class SlidingWindowRateLimiterTest {
         assertFalse(limiter.allowRequest("client-1", 4000));
         assertFalse(limiter.allowRequest("client-1", 5000));
         assertTrue(limiter.allowRequest("client-1", 12000));
+    }
+
+    @Test
+    public void testFixedWindowWithRetryAfterMillis() {
+        assertTrue(limiter.allowRequest("client-1", 1000));
+        assertTrue(limiter.allowRequest("client-1", 2000));
+        assertTrue(limiter.allowRequest("client-1", 3000));
+        assertFalse(limiter.allowRequest("client-1", 4000));
+        assertEquals(7001, limiter.checkRequest("client-1", 4000).retryAfterMillis());
     }
 }

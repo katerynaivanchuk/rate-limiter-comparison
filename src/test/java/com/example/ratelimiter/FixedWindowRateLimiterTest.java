@@ -40,4 +40,13 @@ public class FixedWindowRateLimiterTest {
         assertFalse(limiter.allowRequest("client-1", 19000));
         assertTrue(limiter.allowRequest("client-1", 20000));
     }
+
+    @Test
+    public void testFixedWindowWithRetryAfterMillis() {
+        assertTrue(limiter.allowRequest("client-1", 1000));
+        assertTrue(limiter.allowRequest("client-1", 2000));
+        assertTrue(limiter.allowRequest("client-1", 3000));
+        assertFalse(limiter.allowRequest("client-1", 4000));
+        assertEquals(6000, limiter.checkRequest("client-1", 4000).retryAfterMillis());
+    }
 }

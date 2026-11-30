@@ -29,7 +29,7 @@ public class TokenBucketRateLimiter implements RateLimiter {
             this.tokenAmount = requestLimit;
         }
 
-        boolean check(long moment) {
+        RateLimitDecision check(long moment) {
             lock.lock();
             try{
                 long refilled = Math.max((moment - lastMoment) / millisPerToken, 0L);
@@ -44,9 +44,9 @@ public class TokenBucketRateLimiter implements RateLimiter {
                 if(tokenAmount > 0)
                 {
                     tokenAmount -= 1;
-                    return true;
+                    return RateLimitDecision.allow();
                 } else {
-                    return false;
+                    return RateLimitDecision.reject((lastMoment + millisPerToken) - moment);
                 }
             } finally {
                 lock.unlock();
@@ -56,7 +56,7 @@ public class TokenBucketRateLimiter implements RateLimiter {
     }
 
     @Override
-    public boolean allowRequest(String clientId, long moment) {
+    public RateLimitDecision checkRequest(String clientId, long moment) {
 
         BucketState state = clientBuckets.computeIfAbsent
                 (clientId, key -> new BucketState(moment, requestLimit, millisPerToken));

@@ -29,22 +29,22 @@ public class FixedWindowRateLimiter implements RateLimiter {
             this.mlsLimit = mlsLimit;
         }
 
-        boolean check(long moment) {
+        RateLimitDecision check(long moment) {
             lock.lock();
             try {
                 if(windowNumber == (moment / mlsLimit)) {
                     if(requestCounter < requestLimit) {
                         requestCounter++;
-                        return true;
+                        return RateLimitDecision.allow();
                     }
                     else {
-                        return false;
+                        return RateLimitDecision.reject(mlsLimit - (moment % mlsLimit));
                     }
                 }
                 else {
                     windowNumber = moment / mlsLimit;
                     requestCounter = 1;
-                    return true;
+                    return RateLimitDecision.allow();
                 }
             } finally {
                 lock.unlock();
@@ -53,7 +53,7 @@ public class FixedWindowRateLimiter implements RateLimiter {
     }
 
     @Override
-    public boolean allowRequest(String clientId, long moment) {
+    public RateLimitDecision checkRequest(String clientId, long moment) {
 
         WindowCounter counter = clientWindows.computeIfAbsent
                 (clientId, key -> new WindowCounter(moment,  requestLimit, mlsLimit));

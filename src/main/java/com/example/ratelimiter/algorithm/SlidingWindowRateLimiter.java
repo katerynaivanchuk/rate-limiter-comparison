@@ -1,6 +1,7 @@
 package com.example.ratelimiter.algorithm;
 
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.locks.ReentrantLock;
@@ -33,7 +34,7 @@ public class SlidingWindowRateLimiter implements RateLimiter{
             this.mlsLimit = mlsLimit;
         }
 
-        boolean check(long moment) {
+        RateLimitDecision check(long moment) {
             lock.lock();
             try{
                 long edge = moment - mlsLimit;
@@ -41,9 +42,10 @@ public class SlidingWindowRateLimiter implements RateLimiter{
 
                 if(windows.size() < requestLimit){
                     windows.add(moment);
-                    return true;
+                    return RateLimitDecision.allow();
                 } else {
-                    return false;
+                    long min = Collections.min(windows);
+                    return RateLimitDecision.reject((mlsLimit + min + 1) - moment);
                 }
             } finally {
                 lock.unlock();
@@ -53,7 +55,7 @@ public class SlidingWindowRateLimiter implements RateLimiter{
     }
 
     @Override
-    public boolean allowRequest(String clientId, long moment) {
+    public RateLimitDecision checkRequest(String clientId, long moment) {
 
         SlidingWindowCounter counter = clientWindows.computeIfAbsent
                 (clientId, key -> new SlidingWindowCounter(requestLimit,mlsLimit));
