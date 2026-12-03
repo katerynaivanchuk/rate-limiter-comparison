@@ -6,7 +6,7 @@ A Spring Boot project that implements three rate limiting algorithms behind one 
 
 ## Algorithms
 
-All three implement `RateLimiter.allowRequest(String client, long momentMillis)`. The time is passed in as a parameter (not read from the clock), so every scenario can be tested deterministically.
+All three implement `RateLimiter.checkRequest(String client, long momentMillis)`, which returns a `RateLimitDecision`: whether the request is allowed and, if it is not, how long the client has to wait. `allowRequest` is a default method that returns only the boolean. The time is passed in as a parameter (not read from the clock), so every scenario can be tested deterministically.
 
 | Algorithm | State kept per client |
 |---|---|
@@ -25,13 +25,23 @@ All three implement `RateLimiter.allowRequest(String client, long momentMillis)`
 ```
 Request -> RateLimitFilter -> RateLimiter (one of three algorithms)
                 |                  |
-                |  allow == true   -> continue to controller (200)
-                |  allow == false  -> filter responds 429
+                |  allowed         -> continue to controller (200)
+                |  not allowed     -> filter responds 429 + Retry-After
 ```
 
-- `algorithm` - the three algorithms and the interface (no Spring dependencies)
+- `algorithm` - the three algorithms, the interface and `RateLimitDecision` (no Spring dependencies)
 - `web` - controller and filter
 - `config` - bean that wires the chosen algorithm
+### Retry-After
+
+A rejected request gets `429` with a `Retry-After` header: the number of whole seconds after which the same request would be allowed (rounded up, at least 1). Each algorithm returns a `RateLimitDecision(allowed, retryAfterMillis)`, and the waiting time is calculated inside the same lock that makes the decision, so the number always matches the state the decision was based on. The filter converts milliseconds to seconds.
+
+| Algorithm | How long to wait |
+|---|---|
+| Fixed window | until the next window starts |
+| Sliding window | until the oldest counted request leaves the window |
+| Token bucket | until the next token is added |
+
 ## Comparison
 
 Limit: 3 requests per 10 s (token bucket: capacity 3, one token per 3 s). Requests at seconds 8, 9, 9.5, 10.5, 11, 12:
@@ -77,7 +87,7 @@ TODO: memory comparison, measured numbers, conclusions about when each algorithm
 
 ## Thread safety
 
-Test: 100 threads call `allowRequest` for the same client at the same moment (limit 3), repeated 20 times with a fresh limiter each time. Each number below is how many requests were allowed in one repetition. The correct result is never more than 3.
+Test: 100 threads call `allowRequest` for the same client at the same moment (limit 3), with a fresh limiter in every repetition. Each number below is how many requests were allowed in one repetition. The correct result is never more than 3. The runs before the fix use 20 repetitions, the runs after the fix use 500.
 
 ### Before the fix, no artificial delay (all three algorithms)
 
@@ -91,9 +101,11 @@ token-bucket:   [3, 4, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3]
 
 All three break the limit, but only in some repetitions: fixed window allowed 4 requests once, sliding window allowed 10 once, token bucket allowed 4 once (1 of 20 repetitions each). The rest looked correct. This is typical for a race condition: it depends on thread timing, so one green run proves nothing.
 
+An earlier run of the fixed window alone looked similar: `3 3 3 4 3 3 3 3 3 3 3 3 3 3 3 3 3 3 3 3`.
+
 ### Before the fix, with `Thread.sleep(1)` between the check and the update
 
-Code under test: the same, plus a temporary `Thread.sleep(1)` inside `FixedWindowRateLimiter.allow` to widen the race window, so the bug shows up every time. Every thread passes the check before any of them updates the state.
+Code under test: the same, plus a temporary `Thread.sleep(1)` inside the fixed window limiter's `allowRequest` to widen the race window, so the bug shows up every time. Every thread passes the check before any of them updates the state.
 
 ```
 fixed-window: [100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100]
@@ -125,7 +137,7 @@ fixed-window:   [3, 3, 3, 3, 3, 3, 3, 3, 3, 3, ... ]  (3 in every repetition)
 sliding-window: [3, 3, 3, 3, 3, 3, 3, 3, 3, 3, ... ]  (3 in every repetition)
 ```
 
-All three algorithms allow exactly 3 requests in every repetition: the limit is no longer exceeded (the bug before the fix), and it is not undershot either, which would mean the lock makes the limiter too strict. The concurrency test takes about 5 seconds and all 14 tests of the project pass.
+All three algorithms allow exactly 3 requests in every repetition: the limit is no longer exceeded (the bug before the fix), and it is not undershot either, which would mean the lock makes the limiter too strict. The concurrency test takes about 5 seconds.
 
 ## Configuration
 
@@ -153,22 +165,22 @@ Example with another algorithm and different parameters:
 ./mvnw spring-boot:run -Dspring-boot.run.arguments="--ratelimiter.algorithm=token-bucket --ratelimiter.request-limit=5 --ratelimiter.millis-per-token=3000"
 ```
 
-Manual check: send several requests in a row and watch the status codes (200, then 429 once the limit is used up).
+Manual check: send several requests in a row and watch the status codes (200, then 429 once the limit is used up). `curl -i` on a rejected request also shows the `Retry-After` header.
 
 ```
 for i in {1..7}; do curl -s -o /dev/null -w "%{http_code} " http://localhost:8080/hello; done; echo
 ```
+
 ## Tests
 
 ```
 ./mvnw test
 ```
 
-- **Unit tests of the algorithms** (`FixedWindowRateLimiterTest`, `SlidingWindowRateLimiterTest`, `TokenBucketRateLimiterTest`): fully deterministic, because the time is passed to `allow` as a parameter. Each scenario (window boundaries, partial token refill, long pauses) is exact.
-- **Concurrency test** (`RateLimiterConcurrencyTest`): 100 threads call `allow` for the same client at the same moment, repeated many times for each of the three algorithms. It asserts that exactly `limit` requests are allowed every time. Race conditions are non-deterministic, so a single run proves nothing; the test fails reliably on the unsynchronised version.
-- **Integration tests** (`FixedWindowIntegrationTest`, `SlidingWindowIntegrationTest`, `TokenBucketIntegrationTest`): Spring Boot with `MockMvc`. The scenarios live in one abstract base class and each subclass only sets the algorithm via properties. They check that the third request gets `429` with an empty body, that an allowed request reaches the controller, that different clients (different IP addresses) do not affect each other, and that the configured algorithm is the one that gets created. The window and the refill interval are set to 5 minutes, so a window boundary cannot fall in the middle of a test, and every test uses its own client address, so the tests do not depend on their order.
+- **Unit tests of the algorithms** (`FixedWindowRateLimiterTest`, `SlidingWindowRateLimiterTest`, `TokenBucketRateLimiterTest`): fully deterministic, because the time is passed to `allowRequest` / `checkRequest` as a parameter. Each scenario (window boundaries, partial token refill, long pauses, the `retryAfterMillis` of rejected requests) is exact.
+- **Concurrency test** (`RateLimiterConcurrencyTest`): 100 threads call `allowRequest` for the same client at the same moment, repeated 500 times for each of the three algorithms. It asserts that exactly `limit` requests are allowed every time. Race conditions are non-deterministic, so a single run proves nothing; the test fails on the unsynchronised version.
+- **Integration tests** (`FixedWindowIntegrationTest`, `SlidingWindowIntegrationTest`, `TokenBucketIntegrationTest`): Spring Boot with `MockMvc`. The scenarios live in one abstract base class and each subclass only sets the algorithm via properties. They check that the third request gets `429` with an empty body and a `Retry-After` header holding a whole number of seconds, that an allowed request reaches the controller and has no `Retry-After`, that different clients (different IP addresses) do not affect each other, and that the configured algorithm is the one that gets created. The window and the refill interval are set to 5 minutes, so a window boundary cannot fall in the middle of a test, and every test uses its own client address, so the tests do not depend on their order.
 - **Configuration tests** (`RateLimiterConfigTest`, `DefaultConfigTest`): an unknown algorithm and invalid parameters are rejected, and the default values from `application.properties` are what the README says.
-
 ## Results and conclusions
 
 TODO

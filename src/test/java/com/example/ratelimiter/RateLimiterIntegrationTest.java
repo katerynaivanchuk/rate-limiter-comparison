@@ -56,4 +56,22 @@ public abstract class RateLimiterIntegrationTest {
             return request;
         };
     }
+
+    @Test
+    public void testRateLimiterWithRetryAfter() throws Exception {
+        mockMvc.perform(get("/hello")
+                .with(from("10.0.0.7")))
+                .andExpect(status().isOk())
+                .andExpect(header().doesNotExist("Retry-After"));
+
+        mockMvc.perform(get("/hello")
+                        .with(from("10.0.0.7")))
+                .andExpect(status().isOk())
+                .andExpect(header().doesNotExist("Retry-After"));
+
+        mockMvc.perform(get("/hello")
+                        .with(from("10.0.0.7")))
+                .andExpect(status().isTooManyRequests())
+                .andExpect(header().exists("Retry-After"));
+    }
 }
