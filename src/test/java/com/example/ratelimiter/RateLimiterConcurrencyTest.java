@@ -1,6 +1,8 @@
 package com.example.ratelimiter;
 
 import com.example.ratelimiter.algorithm.*;
+import com.example.ratelimiter.benchmark.GlobalLockRateLimiter;
+import com.example.ratelimiter.benchmark.NoLockFixedWindowRateLimiter;
 import org.junit.Before;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.RepeatedTest;
@@ -28,9 +30,10 @@ public class RateLimiterConcurrencyTest {
                 Arguments.of("fixed-window",
                         (Supplier<RateLimiter>) () -> new FixedWindowRateLimiter(3, 10000)),
                 Arguments.of("sliding-window",
-                        (Supplier<RateLimiter>) () -> new SlidingWindowRateLimiter(3, 10000))
-
-        );
+                        (Supplier<RateLimiter>) () -> new SlidingWindowRateLimiter(3, 10000)),
+                Arguments.of("global-lock-fixed-window",
+                        (Supplier<RateLimiter>) () -> new GlobalLockRateLimiter(new NoLockFixedWindowRateLimiter(3, 10000)))
+                );
     }
 
 
