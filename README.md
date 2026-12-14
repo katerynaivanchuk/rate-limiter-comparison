@@ -1,5 +1,7 @@
 # Rate Limiter Comparison
 
+[![CI](https://github.com/katerynaivanchuk/rate-limiter-comparison/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/katerynaivanchuk/rate-limiter-comparison/actions/workflows/ci.yml)
+
 A Spring Boot project that implements three rate limiting algorithms behind one interface and compares how they behave on the same traffic.
 
 ## Algorithms
@@ -163,7 +165,8 @@ Both locked variants use `ReentrantLock`, so the comparison is about the **numbe
 - The time is artificial: every thread has its own counter that moves forward 1 ms per call, and clients are visited round-robin.
 - Scenarios: 1 client (every thread hits the same client) and 1000 clients; 1 thread and 8 threads.
 - Machine: MacBook Air, Apple M4 (4 performance and 6 efficiency cores), 16 GB RAM, macOS 26.5.2, Java: Homebrew OpenJDK 25 (aarch64). It is a laptop with no pinned cores and only 4 performance cores, so 8 threads do not run on 8 equal cores. Read the numbers as the relative order and not as absolute values. The error margin reported by JMH is below 10% of the score in every row.
-  The rows with 1 client and with 1000 clients do not do the same work, so read them together with the note on the share of allowed requests after the two tables.
+
+The rows with 1 client and with 1000 clients do not do the same work, so read them together with the note on the share of allowed requests after the two tables.
 
 **1 thread** (thousands of ops/ms)
 
@@ -221,6 +224,7 @@ Both variants slow down as the number of clients grows (the global-lock variant 
 | 8 | 36.8 | 65.4 |
 
 With one client every thread uses the same state, and neither curve is smooth. The lock-free variant loses more than half of its throughput already with 2 threads and about 80% with 8. The per-client lock collapses with 2 threads (probably because the lock is passed back and forth between just two threads) and recovers with 4 and 8. So the lock-free variant is faster than the locked one up to 4 threads and slower at 8, which means the earlier explanation that locks reduce the contention for the same memory does not hold in general. The cause was not determined (possible factors: contention for the same memory, how the lock is handed over between threads, and the mix of fast and efficiency cores in the laptop).
+
 ### Memory (JOL)
 
 The size of the whole limiter object graph (`GraphLayout.parseInstance(limiter).totalSize()`), after every client has sent 100 requests (equal to the limit, so the sliding window's list of timestamps is full). The timestamps start at 1,000,000,000 on purpose: small `Long` values come from a shared cache and would make the sliding window look much smaller than it is with real timestamps. The size includes the client id strings, which are the same in all variants.
@@ -275,6 +279,8 @@ for i in {1..7}; do curl -s -o /dev/null -w "%{http_code} " http://localhost:808
 ./mvnw test
 ```
 
+The workflow in `.github/workflows/ci.yml` runs `./mvnw -B verify` (Java 21, Temurin) on every push and pull request to `main`. The benchmarks (JMH, JOL) are not run in CI: they are not tests, and timings on shared runners would be noisy.
+
 - **Unit tests of the algorithms** (`FixedWindowRateLimiterTest`, `SlidingWindowRateLimiterTest`, `TokenBucketRateLimiterTest`): fully deterministic, because the time is passed to `allowRequest` / `checkRequest` as a parameter. Each scenario (window boundaries, partial token refill, long pauses, the `retryAfterMillis` of rejected requests) is exact.
 - **Concurrency test** (`RateLimiterConcurrencyTest`): 100 threads call `allowRequest` for the same client at the same moment, repeated 500 times for each of the three algorithms and for the global-lock wrapper around the lock-free fixed window. It asserts that exactly `limit` requests are allowed every time. Race conditions are non-deterministic, so a single run proves nothing; the test fails on the unsynchronised version.
 - **Integration tests** (`FixedWindowIntegrationTest`, `SlidingWindowIntegrationTest`, `TokenBucketIntegrationTest`): Spring Boot with `MockMvc`. The scenarios live in one abstract base class and each subclass only sets the algorithm via properties. They check that the third request gets `429` with an empty body and a `Retry-After` header holding a whole number of seconds, that an allowed request reaches the controller and has no `Retry-After`, that different clients (different IP addresses) do not affect each other, and that the configured algorithm is the one that gets created. The window and the refill interval are set to 5 minutes, so a window boundary cannot fall in the middle of a test, and every test uses its own client address, so the tests do not depend on their order.
@@ -310,4 +316,3 @@ The per-client lock costs 48 bytes per client in memory, and the global lock pra
 - **In-memory and single-instance.** Several instances of the application would each have their own counters, so the real limit would be multiplied. Sharing the state would need an external store such as Redis.
 - **The benchmark is a simplification.** The time is artificial and each thread has its own clock starting at zero, so with 8 threads the same client receives timestamps from several unsynchronised clocks. The share of allowed requests differs between the scenarios (about 0.2% with one client, 100% with 1000 clients and one thread, see the Speed section) and was not measured for 8 threads, so the thread counts and the client counts are compared in direction only.
 - **Single machine.** All numbers come from one laptop. The reason why the per-client lock is slower than the global lock with one thread and many clients is only partly explained (a memory effect is the likely cause, see the Speed section), and the reason why the lock-free variant is slower than the locked ones with 8 threads and one client, and why the per-client lock collapses with 2 threads, was measured (see the Speed section) but not explained.
- 
