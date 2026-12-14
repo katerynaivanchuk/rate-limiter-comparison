@@ -290,7 +290,7 @@ The workflow in `.github/workflows/ci.yml` runs `./mvnw -B verify` (Java 21, Tem
 
 **Thread safety is not optional.** Without locks all three algorithms exceed the limit under concurrency: the fixed window and the token bucket silently let too many requests through, and the sliding window crashes with a `ConcurrentModificationException` once 8 threads use it.
 
-**Safety costs speed, mostly where the algorithm is cheap.** With one thread, a lock costs roughly 10-41% of the throughput of the fixed window and the token bucket. For the sliding window the difference disappears in the noise, because the work under the lock (scanning the list) is so much larger than the lock itself.
+**Safety costs speed, mostly where the algorithm is cheap.** With one thread, the per-client lock costs roughly 10-41% of the throughput of the fixed window and the token bucket, and the global lock 13-29%.
 
 **One lock per client beats one global lock when there are many clients.** With 8 threads and 1000 clients the per-client lock is about 1.9 times faster for the fixed window, 2.0 times for the token bucket and 3.1 times for the sliding window. The more work is done inside the lock, the more a global lock hurts: for the sliding window it is even slower than a single thread (5.2k against 6.2k ops/ms).
 
